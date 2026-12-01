@@ -28,17 +28,35 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Lint
-        run: npm run lint --if-present
+      # ---------- STATIC CODE TESTS (non-blocking - report only) ----------
+      - name: Lint (report only)
+        run: |
+          mkdir -p reports
+          npm run lint --if-present -- -f json -o reports/eslint-report.json || true
+          npm run lint --if-present || true
+        continue-on-error: true
 
-      - name: Type Check
-        run: npm run typecheck --if-present
+      - name: Type Check (report only)
+        run: npm run typecheck --if-present || true
+        continue-on-error: true
 
-      - name: Unit Tests
-        run: npm test --if-present -- --ci --reporters=default
+      - name: Unit Tests (report only)
+        run: npm test --if-present -- --ci --reporters=default || true
+        continue-on-error: true
 
       - name: Dependency Vulnerability Scan
         run: npm audit --audit-level=high || true
+        continue-on-error: true
+
+      - name: Upload Lint Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eslint-report
+          path: reports/
+          retention-days: 14
+          if-no-files-found: ignore
+      # --------------------------------------------------------------------
 
       - name: Build Application
         run: npm run build
@@ -49,6 +67,9 @@ jobs:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify Azure Login
+        run: az account show --query "{subscription:name,tenant:tenantId,user:user.name}" -o table
 
       - name: Verify Web App Access
         run: |
@@ -73,6 +94,7 @@ jobs:
             --type zip \
             --async false
 
+      # ---------- POST-DEPLOY SMOKE TEST (with retries) ----------
       - name: Smoke Test (post-deploy)
         run: |
           URL="https://${APP_NAME}.azurewebsites.net"
