@@ -1,0 +1,43 @@
+name: Deploy To Azure Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, Linux, X64, portfolio-dashboard]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Dependencies
+        run: npm install
+
+      - name: Build Application
+        run: npm run build
+
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy to App Service
+        run: |
+          cd dist
+          zip -r ../app.zip .
+          cd ..
+
+          az webapp deploy \
+            --resource-group rg-eus2-nonprod-dev-imdb \
+            --name webapp-eus2-nonprod-dev-dashboard \
+            --src-path app.zip
