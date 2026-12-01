@@ -11,6 +11,10 @@ jobs:
   deploy:
     runs-on: [self-hosted, Linux, X64, portfolio-dashboard]
 
+    env:
+      APP_NAME: webapp-eus2-nonprod-dev-dashboard
+      RG_NAME: rg-eus2-nonprod-dev-imdb
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -19,44 +23,73 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
+          cache: 'npm'
 
       - name: Install Dependencies
-        run: npm install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint --if-present
+
+      - name: Type Check
+        run: npm run typecheck --if-present
+
+      - name: Unit Tests
+        run: npm test --if-present -- --ci --reporters=default
+
+      - name: Dependency Vulnerability Scan
+        run: npm audit --audit-level=high || true
 
       - name: Build Application
         run: npm run build
 
-      - name: Test Application
-        run: |
-          curl -I https://webapp-eus2-nonprod-dev-dashboard.azurewebsites.net
-
-      - name: Azure Login
+      - name: Azure Login (OIDC)
         uses: azure/login@v2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Verify Azure Login
-        run: az account show
-
       - name: Verify Web App Access
         run: |
           az webapp show \
-            --name webapp-eus2-nonprod-dev-dashboard \
-            --resource-group rg-eus2-nonprod-dev-imdb
+            --name "$APP_NAME" \
+            --resource-group "$RG_NAME" \
+            --query "{name:name,state:state,host:defaultHostName}" -o table
 
       - name: Package App
         run: |
-          sudo apt-get update
-          sudo apt-get install -y zip
           cd dist
-          zip -r ../app.zip .
+          zip -rq ../app.zip .
           cd ..
-      
-      - name: Deploy
+          ls -lh app.zip
+
+      - name: Deploy to App Service
         run: |
           az webapp deploy \
-            --name webapp-eus2-nonprod-dev-dashboard \
-            --resource-group rg-eus2-nonprod-dev-imdb \
-            --src-path app.zip
+            --name "$APP_NAME" \
+            --resource-group "$RG_NAME" \
+            --src-path app.zip \
+            --type zip \
+            --async false
+
+      - name: Smoke Test (post-deploy)
+        run: |
+          URL="https://${APP_NAME}.azurewebsites.net"
+          echo "Smoke testing $URL"
+          for i in {1..10}; do
+            CODE=$(curl -k -s -o /dev/null -w "%{http_code}" --max-time 15 "$URL" || echo "000")
+            echo "Attempt $i -> HTTP $CODE"
+            if [[ "$CODE" =~ ^(200|301|302|401|403)$ ]]; then
+              echo "✅ App responded with $CODE"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "❌ Smoke test failed after 10 attempts"
+          exit 1
+      # -----------------------------------------------------------
+
+      - name: Azure Logout
+        if: always()
+        run: az logout
