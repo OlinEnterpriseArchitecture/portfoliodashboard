@@ -12,9 +12,11 @@ jobs:
     runs-on: [self-hosted, Linux, X64, portfolio-dashboard]
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
         with:
           node-version: 20
 
@@ -31,13 +33,17 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Deploy to App Service
-        run: |
-          cd dist
-          zip -r ../app.zip .
-          cd ..
+      - name: Verify Azure Login
+        run: az account show
 
-          az webapp deploy \
-            --resource-group rg-eus2-nonprod-dev-imdb \
+      - name: Verify Web App Access
+        run: |
+          az webapp show \
             --name webapp-eus2-nonprod-dev-dashboard \
-            --src-path app.zip
+            --resource-group rg-eus2-nonprod-dev-imdb
+
+      - name: Deploy to Azure Web App
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: webapp-eus2-nonprod-dev-dashboard
+          package: ./dist
