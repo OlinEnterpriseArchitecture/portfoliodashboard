@@ -26,6 +26,10 @@ jobs:
       - name: Build Application
         run: npm run build
 
+      - name: Test Application
+        run: |
+          curl -I https://webapp-eus2-nonprod-dev-dashboard.azurewebsites.net
+
       - name: Azure Login
         uses: azure/login@v2
         with:
@@ -42,8 +46,17 @@ jobs:
             --name webapp-eus2-nonprod-dev-dashboard \
             --resource-group rg-eus2-nonprod-dev-imdb
 
-      - name: Deploy to Azure Web App
-        uses: azure/webapps-deploy@v3
-        with:
-          app-name: webapp-eus2-nonprod-dev-dashboard
-          package: ./dist
+      - name: Package App
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zip
+          cd dist
+          zip -r ../app.zip .
+          cd ..
+      
+      - name: Deploy
+        run: |
+          az webapp deploy \
+            --name webapp-eus2-nonprod-dev-dashboard \
+            --resource-group rg-eus2-nonprod-dev-imdb \
+            --src-path app.zip
