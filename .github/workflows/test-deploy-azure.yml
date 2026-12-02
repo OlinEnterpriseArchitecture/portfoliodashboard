@@ -28,69 +28,54 @@ jobs:
 
       - name: Verify Azure Authentication
         run: |
-          echo "===== ACCOUNT ====="
           az account show
 
-      - name: Verify App Service Exists
+      - name: Verify Web App Exists
         run: |
-          echo "===== APP SERVICE ====="
           az webapp show \
             --resource-group "$RG_NAME" \
             --name "$APP_NAME" \
             --output table
 
-      - name: Get App Service Hostnames
+      - name: DNS Resolution Test
         run: |
-          echo "===== HOSTNAMES ====="
-          az webapp show \
-            --resource-group "$RG_NAME" \
-            --name "$APP_NAME" \
-            --query "{defaultHostName:defaultHostName,hostNames:hostNames}" \
-            -o json
-
-      - name: DNS Test Main Site
-        run: |
-          echo "===== DNS MAIN SITE ====="
+          echo ""
+          echo "===== MAIN SITE DNS ====="
           nslookup ${APP_NAME}.azurewebsites.net || true
 
-      - name: DNS Test SCM Site
-        run: |
-          echo "===== DNS SCM SITE ====="
+          echo ""
+          echo "===== SCM DNS ====="
           nslookup ${APP_NAME}.scm.azurewebsites.net || true
 
-      - name: Connectivity Test Main Site
+      - name: Connectivity Test
         run: |
-          echo "===== MAIN SITE CONNECTIVITY ====="
+          echo ""
+          echo "===== MAIN SITE ====="
           curl -vI --connect-timeout 15 \
           https://${APP_NAME}.azurewebsites.net || true
 
-      - name: Connectivity Test SCM Site
-        run: |
-          echo "===== SCM CONNECTIVITY ====="
+          echo ""
+          echo "===== SCM SITE ====="
           curl -vI --connect-timeout 15 \
           https://${APP_NAME}.scm.azurewebsites.net || true
 
-      - name: Route Diagnostics
+      - name: TCP Port Test
         run: |
-          echo "===== ROUTE ====="
-          traceroute ${APP_NAME}.scm.azurewebsites.net || true
+          echo ""
+          echo "===== MAIN SITE TCP 443 ====="
+          timeout 10 bash -c '</dev/tcp/'"${APP_NAME}"'.azurewebsites.net/443' \
+            && echo "TCP 443 OPEN" \
+            || echo "TCP 443 BLOCKED"
 
-      - name: Private Endpoint Check
+          echo ""
+          echo "===== SCM SITE TCP 443 ====="
+          timeout 10 bash -c '</dev/tcp/'"${APP_NAME}"'.scm.azurewebsites.net/443' \
+            && echo "TCP 443 OPEN" \
+            || echo "TCP 443 BLOCKED"
+
+      - name: Test Kudu Reachability
         run: |
-          echo "===== PRIVATE ENDPOINT ====="
-          az network private-endpoint list \
-            --resource-group "$RG_NAME" \
-            --output table || true
-
-      - name: App Service Networking
-        run: |
-          echo "===== NETWORKING ====="
-          az webapp show \
-            --resource-group "$RG_NAME" \
-            --name "$APP_NAME" \
-            --query "{hostNameSslStates:hostNameSslStates,enabledHostNames:enabledHostNames}" \
-            -o json
-
-      - name: Azure Logout
-        if: always()
-        run: az logout
+          echo ""
+          echo "===== KUDU HEALTH CHECK ====="
+          curl -vk --connect-timeout 15 \
+          https://${APP_NAME}.scm.azurewebsites.net/api/settings
