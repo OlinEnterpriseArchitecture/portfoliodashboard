@@ -1,4 +1,4 @@
-name: Azure Network Diagnostics
+name: Runner Network Diagnostics
 
 on:
   workflow_dispatch:
@@ -13,12 +13,8 @@ jobs:
 
     env:
       APP_NAME: webapp-eus2-nonprod-dev-dashboard
-      RG_NAME: rg-eus2-nonprod-dev-imdb
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
       - name: Azure Login
         uses: azure/login@v2
         with:
@@ -26,56 +22,33 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Verify Azure Authentication
+      - name: Show DNS Resolution
         run: |
-          az account show
+          nslookup ${APP_NAME}.azurewebsites.net
+          echo "---------------------------------"
+          nslookup ${APP_NAME}.scm.azurewebsites.net
 
-      - name: Verify Web App Exists
+      - name: Show Routing Table
         run: |
-          az webapp show \
-            --resource-group "$RG_NAME" \
-            --name "$APP_NAME" \
-            --output table
+          echo "===== ROUTES ====="
+          ip route || true
 
-      - name: DNS Resolution Test
+      - name: Show Interfaces
         run: |
-          echo ""
-          echo "===== MAIN SITE DNS ====="
-          nslookup ${APP_NAME}.azurewebsites.net || true
+          echo "===== INTERFACES ====="
+          ip addr || true
 
-          echo ""
-          echo "===== SCM DNS ====="
-          nslookup ${APP_NAME}.scm.azurewebsites.net || true
-
-      - name: Connectivity Test
+      - name: Test Connection To SCM
         run: |
-          echo ""
-          echo "===== MAIN SITE ====="
-          curl -vI --connect-timeout 15 \
-          https://${APP_NAME}.azurewebsites.net || true
+          timeout 20 bash -c '</dev/tcp/'"${APP_NAME}"'.scm.azurewebsites.net/443' \
+            && echo "CONNECTED" \
+            || echo "FAILED"
 
-          echo ""
-          echo "===== SCM SITE ====="
-          curl -vI --connect-timeout 15 \
-          https://${APP_NAME}.scm.azurewebsites.net || true
-
-      - name: TCP Port Test
+      - name: Show Runner Hostname
         run: |
-          echo ""
-          echo "===== MAIN SITE TCP 443 ====="
-          timeout 10 bash -c '</dev/tcp/'"${APP_NAME}"'.azurewebsites.net/443' \
-            && echo "TCP 443 OPEN" \
-            || echo "TCP 443 BLOCKED"
+          hostname
+          hostname -I || true
 
-          echo ""
-          echo "===== SCM SITE TCP 443 ====="
-          timeout 10 bash -c '</dev/tcp/'"${APP_NAME}"'.scm.azurewebsites.net/443' \
-            && echo "TCP 443 OPEN" \
-            || echo "TCP 443 BLOCKED"
-
-      - name: Test Kudu Reachability
-        run: |
-          echo ""
-          echo "===== KUDU HEALTH CHECK ====="
-          curl -vk --connect-timeout 15 \
-          https://${APP_NAME}.scm.azurewebsites.net/api/settings
+      - name: Azure Logout
+        if: always()
+        run: az logout
