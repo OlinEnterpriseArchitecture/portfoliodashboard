@@ -1,4 +1,4 @@
-name: Deploy To Azure Test
+name: Azure Network Diagnostics
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  deploy:
+  diagnostics:
     runs-on: [self-hosted, Linux, X64, portfolio-dashboard]
 
     env:
@@ -19,98 +19,77 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: 'npm'
-
-      - name: Install Dependencies
-        run: npm ci
-
-      # ---------- STATIC CODE TESTS (non-blocking - report only) ----------
-      - name: Lint (report only)
-        run: |
-          mkdir -p reports
-          npm run lint --if-present -- -f json -o reports/eslint-report.json || true
-          npm run lint --if-present || true
-        continue-on-error: true
-
-      - name: Type Check (report only)
-        run: npm run typecheck --if-present || true
-        continue-on-error: true
-
-      - name: Unit Tests (report only)
-        run: npm test --if-present -- --ci --reporters=default || true
-        continue-on-error: true
-
-      - name: Dependency Vulnerability Scan
-        run: npm audit --audit-level=high || true
-        continue-on-error: true
-
-      - name: Upload Lint Report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: eslint-report
-          path: reports/
-          retention-days: 14
-          if-no-files-found: ignore
-      # --------------------------------------------------------------------
-
-      - name: Build Application
-        run: npm run build
-
-      - name: Azure Login (OIDC)
+      - name: Azure Login
         uses: azure/login@v2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Verify Azure Login
-        run: az account show --query "{subscription:name,tenant:tenantId,user:user.name}" -o table
-
-      - name: Verify Web App Access
+      - name: Verify Azure Authentication
         run: |
+          echo "===== ACCOUNT ====="
+          az account show
+
+      - name: Verify App Service Exists
+        run: |
+          echo "===== APP SERVICE ====="
           az webapp show \
-            --name "$APP_NAME" \
             --resource-group "$RG_NAME" \
-            --query "{name:name,state:state,host:defaultHostName}" -o table
-
-      - name: Package App
-        run: |
-          cd dist
-          zip -rq ../app.zip .
-          cd ..
-          ls -lh app.zip
-
-      - name: Deploy to App Service
-        run: |
-          az webapp deploy \
             --name "$APP_NAME" \
-            --resource-group "$RG_NAME" \
-            --src-path app.zip \
-            --type zip \
-            --async false
+            --output table
 
-      # ---------- POST-DEPLOY SMOKE TEST (with retries) ----------
-      - name: Smoke Test (post-deploy)
+      - name: Get App Service Hostnames
         run: |
-          URL="https://${APP_NAME}.azurewebsites.net"
-          echo "Smoke testing $URL"
-          for i in {1..10}; do
-            CODE=$(curl -k -s -o /dev/null -w "%{http_code}" --max-time 15 "$URL" || echo "000")
-            echo "Attempt $i -> HTTP $CODE"
-            if [[ "$CODE" =~ ^(200|301|302|401|403)$ ]]; then
-              echo "✅ App responded with $CODE"
-              exit 0
-            fi
-            sleep 15
-          done
-          echo "❌ Smoke test failed after 10 attempts"
-          exit 1
-      # -----------------------------------------------------------
+          echo "===== HOSTNAMES ====="
+          az webapp show \
+            --resource-group "$RG_NAME" \
+            --name "$APP_NAME" \
+            --query "{defaultHostName:defaultHostName,hostNames:hostNames}" \
+            -o json
+
+      - name: DNS Test Main Site
+        run: |
+          echo "===== DNS MAIN SITE ====="
+          nslookup ${APP_NAME}.azurewebsites.net || true
+
+      - name: DNS Test SCM Site
+        run: |
+          echo "===== DNS SCM SITE ====="
+          nslookup ${APP_NAME}.scm.azurewebsites.net || true
+
+      - name: Connectivity Test Main Site
+        run: |
+          echo "===== MAIN SITE CONNECTIVITY ====="
+          curl -vI --connect-timeout 15 \
+          https://${APP_NAME}.azurewebsites.net || true
+
+      - name: Connectivity Test SCM Site
+        run: |
+          echo "===== SCM CONNECTIVITY ====="
+          curl -vI --connect-timeout 15 \
+          https://${APP_NAME}.scm.azurewebsites.net || true
+
+      - name: Route Diagnostics
+        run: |
+          echo "===== ROUTE ====="
+          traceroute ${APP_NAME}.scm.azurewebsites.net || true
+
+      - name: Private Endpoint Check
+        run: |
+          echo "===== PRIVATE ENDPOINT ====="
+          az network private-endpoint list \
+            --resource-group "$RG_NAME" \
+            --output table || true
+
+      - name: App Service Networking
+        run: |
+          echo "===== NETWORKING ====="
+          az webapp show \
+            --resource-group "$RG_NAME" \
+            --name "$APP_NAME" \
+            --query "{hostNameSslStates:hostNameSslStates,enabledHostNames:enabledHostNames}" \
+            -o json
 
       - name: Azure Logout
         if: always()
