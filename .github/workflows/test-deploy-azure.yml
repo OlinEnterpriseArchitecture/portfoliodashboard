@@ -1,20 +1,46 @@
-name: Runner Network Diagnostics
+name: Deploy Dashboard
 
 on:
   workflow_dispatch:
+
+  push:
+    branches:
+      - oidc-test
 
 permissions:
   id-token: write
   contents: read
 
 jobs:
-  diagnostics:
+  deploy:
     runs-on: [self-hosted, Linux, X64, portfolio-dashboard]
 
     env:
       APP_NAME: webapp-eus2-nonprod-dev-dashboard
+      RESOURCE_GROUP: rg-eus2-nonprod-dev-imdb
 
     steps:
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build Vite Application
+        run: npm run build
+
+      - name: Verify Build Output
+        run: |
+          echo "Contents of dist:"
+          ls -la dist
+
       - name: Azure Login
         uses: azure/login@v2
         with:
@@ -22,32 +48,23 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Show DNS Resolution
+      - name: Create Deployment Package
         run: |
-          nslookup ${APP_NAME}.azurewebsites.net
-          echo "---------------------------------"
-          nslookup ${APP_NAME}.scm.azurewebsites.net
+          cd dist
+          zip -r ../deploy.zip .
 
-      - name: Show Routing Table
+      - name: Deploy to Azure App Service
         run: |
-          echo "===== ROUTES ====="
-          ip route || true
+          az webapp deployment source config-zip \
+            --resource-group $RESOURCE_GROUP \
+            --name $APP_NAME \
+            --src deploy.zip
 
-      - name: Show Interfaces
+      - name: Restart App Service
         run: |
-          echo "===== INTERFACES ====="
-          ip addr || true
-
-      - name: Test Connection To SCM
-        run: |
-          timeout 20 bash -c '</dev/tcp/'"${APP_NAME}"'.scm.azurewebsites.net/443' \
-            && echo "CONNECTED" \
-            || echo "FAILED"
-
-      - name: Show Runner Hostname
-        run: |
-          hostname
-          hostname -I || true
+          az webapp restart \
+            --resource-group $RESOURCE_GROUP \
+            --name $APP_NAME
 
       - name: Azure Logout
         if: always()
